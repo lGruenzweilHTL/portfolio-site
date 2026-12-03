@@ -129,9 +129,9 @@ def _newest_input_mtime() -> float:
 
     That's the résumé template pair, everything under templates/ (the vendored
     devicon subset and the portrait are assets the templates pull in), and
-    content/resume.yaml. Deliberately not the whole content/ dir — services.yaml
-    doesn't reach the PDFs, and reacting to it would mean a pointless WeasyPrint
-    render on every catalogue edit.
+    content/resume.yaml. Deliberately not the whole content/ dir — the chatbot
+    persona doesn't reach the PDFs, and reacting to it would mean a pointless
+    WeasyPrint render on every persona edit.
 
     Returns 0.0 if nothing is readable, which reads as "never newer" and lets
     the existing PDFs stand.

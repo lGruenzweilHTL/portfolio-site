@@ -23,7 +23,6 @@ def flat(code: str) -> dict[str, str]:
 def test_content_validates():
     content = load_content()
     assert content.chatbot_system_prompt
-    assert content.services
 
 
 @pytest.mark.parametrize("path", sorted(CATALOG_DIR.glob("*.yaml")), ids=lambda p: p.stem)

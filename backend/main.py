@@ -7,7 +7,7 @@ Run locally:
 Architecture:
     /, /<lang>/     -> main page, one per content/i18n catalog (templates/index.html)
     /site           -> StaticFiles mount: assets, notes, llms.txt, robots.txt
-    /services       -> server-rendered self-hosted service directory
+    /services       -> 301 to the Homarr dashboard (home.gruenzweil.cc)
     /projects/<slug>-> server-rendered project pages (resume.yaml + GitHub README)
     /sitemap.xml    -> generated sitemap
     /api/...        -> JSON API routes (chat, feedback, track, status)
@@ -16,7 +16,7 @@ Architecture:
     /privacy        -> privacy policy (English; /de/privacy in German)
     /admin          -> combined feedback + analytics view (Cloudflare Access gated)
 
-The static mount must come AFTER API routes so /api/*, /services, /resume.pdf,
+The static mount must come AFTER API routes so /api/*, /resume.pdf,
 /admin, and /webhook/* resolve to handlers rather than 404s from the file server.
 """
 from __future__ import annotations
