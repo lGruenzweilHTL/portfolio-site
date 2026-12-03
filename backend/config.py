@@ -63,6 +63,18 @@ class Settings(BaseSettings):
     ntfy_auth_token: str = ""      # optional Bearer token
 
     # --- Admin ---
+    # /admin signs in through Authelia (OIDC, authorization code + PKCE) and
+    # lets in members of ADMIN_OIDC_GROUP only. All four of issuer, client
+    # id, client secret and session secret must be set, or sign-in answers
+    # 503. The redirect URI registered in Authelia is BASE_URL + /admin/callback.
+    admin_oidc_issuer: str = ""          # e.g. https://login.gruenzweil.cc (no trailing /)
+    admin_oidc_client_id: str = ""
+    admin_oidc_client_secret: str = ""
+    admin_oidc_group: str = "admins"
+    # Signs the session cookie. Any long random string; changing it signs
+    # everyone out.
+    admin_session_secret: str = ""
+    admin_session_hours: int = 12
     admin_dev_bypass: bool = False  # NEVER true in production
     admin_dev_user: str = "lukas@local"
 

@@ -7,7 +7,7 @@ downloads, and admin dashboard.
 ## What runs where
 
 - **Main site:** `/` — hand-written HTML/CSS/JS, served as static files
-- **Services directory:** `/services` — server-rendered catalog of public and home-network services
+- **Services directory:** `/services` redirects to the Homarr dashboard at <https://home.gruenzweil.cc>, which shows each Authelia group its own apps
 - **Study notes:** `/notes/` — `site/notes/`, hand-written cheatsheets for SYP/Java/NSCS/PL/SQL
 - **Public files:** `/files/` — auto-generated listing of `site/files/`
 - **Secure files:** `/files/secure/` — token-gated downloads of `site/files/secure/` (no listing; access only via signed URL generated from `/admin`)
@@ -50,14 +50,14 @@ the only ingress; the tunnel's `config.yml` just repointed from
   readme/                  Chalk SVGs for the GitHub profile README (see "GitHub profile images")
   i18n.py                  Translation catalogs for the main page (content/i18n/*.yaml)
   templates/index.html     Main portfolio page: hero, the projects, experience, about and contact
-  routes/                  One file per route group, including /services
+  routes/                  One file per route group
+  admin_auth.py            /admin sign-in through Authelia (OIDC code flow + PKCE, signed session cookie)
   db/models.py             SQLite schema + connection helpers
   templates/               resume.html (designed) + resume_ats.html (ATS), assets/,
-                           admin.html, error.html, services.html, privacy.html
+                           admin.html, error.html, privacy.html
 /content                   Single source of truth (YAML)
   resume.yaml              Personal, projects, skills, beyond_code, chat_only (chatbot-only background)
   chatbot_personality.yaml Persona + system prompt template
-  services.yaml            Public/home-network service catalog
 /deploy                    systemd units + tmpfiles.d drop-in for the deploy webhook
 /scripts                   Dev tooling: résumé preview render, chalk renditions of the screenshots
 /static/generated          Cached resume PDFs and profile README images (gitignored, regenerated)
@@ -139,7 +139,6 @@ uvicorn backend.main:app --reload --port 8000
 ```
 
 - Main site: <http://localhost:8000/>
-- Services: <http://localhost:8000/services>
 - Notes: <http://localhost:8000/notes/>
 - Files: <http://localhost:8000/files/>
 - Admin: <http://localhost:8000/admin> (dev bypass on by default — see `.env.example`)
@@ -202,12 +201,10 @@ error text. Visitors never see provider text.
 | Path | Method | Notes |
 | --- | --- | --- |
 | `/` | GET | Static site (main portfolio page) |
-| `/services` | GET | Server-rendered public/home-network service directory |
+| `/services` | GET | 301 to the Homarr dashboard (<https://home.gruenzweil.cc>); so do `/services/` and `/services/bookmarks.html` |
 | `/`, `/<lang>/` | GET | Main page, rendered from `templates/index.html` once per catalog in `content/i18n/` (`/de/`, `/es/`, `/fr/`, `/it/`). Each version links the others with `hreflang`; `/en/` and `/index.html` redirect to `/`. |
 | `/projects/<slug>` | GET | Project page for every GitHub-hosted project in `resume.yaml`: facts, JSON-LD (SoftwareSourceCode + BreadcrumbList) and the repo README, fetched from the GitHub API and sanitised through an allowlist (`backend/projects.py`). `/projects` redirects to `/#projects`. |
 | `/sitemap.xml` | GET | Generated: the main page in every language (with `xhtml:link` hreflang alternates), project pages, résumés, `llms.txt`, and every study note on disk. |
-| `/services/` | GET | Same service directory with a trailing slash |
-| `/services/bookmarks.html` | GET | The service directory as a Netscape bookmark file (Chrome: Bookmarks manager → Import). One folder per category. A snapshot, not a live feed: re-import after the catalog changes. Covered by the same Cloudflare Access path as `/services`. |
 | `/notes/` | GET | Static study cheatsheets, served as files |
 | `/notes/<slug>` | GET | Clean URL for a cheatsheet — serves the matching `.html` file |
 | `/notes/_listing`, `/notes/<sub>/_listing` | GET | JSON index of a notes directory, consumed by `cheatsheet.js` |
@@ -226,7 +223,8 @@ error text. Visitors never see provider text.
 | `/api/status` | GET | Coarse live values for the footer and the site section: host uptime, deployed short SHA, Cloudflare edge colo (from `CF-Ray`), `HOMELAB_NODES`, chatbot model, per-project GitHub `pushed_at` (fetched in the background, cached `GITHUB_CACHE_SECONDS`). `no-store`. |
 | `/privacy`, `/de/privacy` | GET | Privacy policy, English and Austrian German (`templates/privacy.html`). Linked from the footer on every page. |
 | `/webhook/deploy` | POST | GitHub HMAC. 10/min/IP. Pulls + restarts on pushes to `DEPLOY_BRANCH` only. |
-| `/admin` | GET | Cloudflare Access gated. Combined dashboard. |
+| `/admin` | GET | Combined dashboard. Without a session, redirects to `/admin/login` (see "Admin sign-in"). |
+| `/admin/login`, `/admin/callback`, `/admin/logout` | GET | Authelia sign-in, its return point, and sign-out. |
 | `/admin/secure-links` | POST | Create a secure download link (returns full URL) |
 | `/admin/secure-links/<id>/revoke` | POST | Revoke a link (idempotent) |
 | `/admin/regenerate-resume` | POST | Manual PDF re-render. |
@@ -254,7 +252,6 @@ bodiless 304. Two places set something stricter and are left alone
 (`setdefault`, not assignment):
 
 - `/` — `no-store`, because the Turnstile sitekey is injected per response
-- `/services` — `no-store`, because it's rendered from the content bundle
 
 Images and fonts get no header at all; browsers cache those for a
 session anyway. `/resume.pdf` and `/resume-ats.pdf` are `no-cache` for
@@ -288,10 +285,45 @@ Recipients open the URL; the backend:
 All failure modes return the same 404 — by design, so a leaked URL
 doesn't reveal whether the file exists or just the link is bad.
 
+## Admin sign-in
+
+`/admin` signs in through Authelia (`login.gruenzweil.cc`) with OpenID
+Connect; Cloudflare Access is not involved and no request header is trusted
+for identity. The site is a confidential client (authorization code flow
+with PKCE, `client_secret_basic`). After the code exchange it reads the
+user and `groups` from Authelia's userinfo endpoint and lets in members of
+`ADMIN_OIDC_GROUP` (`admins`) only. The session is an HMAC-signed,
+`HttpOnly`, `SameSite=Lax` cookie (`admin_session`, `ADMIN_SESSION_HOURS`
+long); removing someone from the group takes effect when it expires, or at
+once if you change `ADMIN_SESSION_SECRET`.
+
+Settings (`.env`): `ADMIN_OIDC_ISSUER`, `ADMIN_OIDC_CLIENT_ID`,
+`ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`. With any of them empty,
+`/admin/login` answers 503. The Authelia client needs:
+
+```yaml
+- client_id: portfolio-admin
+  client_name: gruenzweil.cc admin
+  client_secret: '<pbkdf2 digest of the secret>'
+  public: false
+  authorization_policy: two_factor
+  require_pkce: true
+  pkce_challenge_method: S256
+  redirect_uris:
+    - https://gruenzweil.cc/admin/callback
+  scopes: [openid, profile, email, groups]
+  token_endpoint_auth_method: client_secret_basic
+  userinfo_signed_response_alg: none
+  consent_mode: implicit
+```
+
+The backend host must reach the issuer for discovery, the token exchange
+and userinfo.
+
 ## Content updates
 
-Edit `content/resume.yaml`, `content/chatbot_personality.yaml`, or
-`content/services.yaml` and push to `main`. The deploy webhook pulls,
+Edit `content/resume.yaml` or `content/chatbot_personality.yaml` and push
+to `main`. The deploy webhook pulls,
 reloads the content bundle, and re-renders the résumé — in that order, so
 what you get reflects the commit you just pushed.
 
@@ -301,50 +333,9 @@ when the files are missing **or** when any template, template asset, or
 it checks out the current mtime, so an edit to the résumé invalidates the
 cache without anyone having to remember to clear it.
 
-The services catalog uses ordered categories. A category can own multiple URLs
-and/or nested services, and each nested service can own multiple URLs:
-
-```yaml
-categories:
-  - id: portfolio
-    name: Portfolio
-    visibility: public
-    urls:
-      - label: Main site
-        url: https://gruenzweil.cc
-      - label: Admin
-        url: https://gruenzweil.cc/admin
-  - id: media
-    name: Media
-    visibility: internal
-    services:
-      - id: jellyfin
-        name: Jellyfin
-        visibility: public
-        urls:
-          - label: Open Jellyfin
-            url: https://media.gruenzweil.cc
-      - id: media-automation
-        name: Automation and downloads
-        visibility: internal
-        urls:
-          - label: Sonarr
-            url: http://sonarr.home.arpa:8989
-          - label: Radarr
-            url: http://radarr.home.arpa:7878
-```
-
-`visibility` is `public` or `internal`; URL entries inherit their parent value
-unless they provide their own visibility. Links must be absolute `http://` or
-`https://` URLs with a host and no embedded credentials. Internal links are
-shown publicly with a **Home network only** badge, but open directly at their
-configured URL: the page does not proxy, health-check, or enforce network
-access. Keep secrets out of the file.
-
 If you change the schema, also update:
 - `backend/content.py` validation
 - `backend/templates/resume.html` and `resume_ats.html`
-- `backend/templates/services.html` when changing the service page markup
 - `backend/templates/index.html` and `content/i18n/*.yaml` (the rich project
   cards there are not driven by `resume.yaml`)
 
