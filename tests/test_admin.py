@@ -2,25 +2,37 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
-from backend import chat, chat_models
+from backend import admin_auth, chat, chat_models
 from backend.config import settings
 from backend.db.models import get_db, init_db
 from backend.routes import files
 
-ADMIN = {"Cf-Access-Authenticated-User-Email": "lukas@example.com"}
+from .conftest import ADMIN_SESSION_SECRET
+
+with patch.object(settings, "admin_session_secret", ADMIN_SESSION_SECRET):
+    ADMIN = {"cookie": f"{admin_auth.SESSION_COOKIE}={admin_auth.session_cookie('lukas@example.com')}"}
 JSON = {**ADMIN, "content-type": "application/json"}
 
 
 # --- gate --------------------------------------------------------------------
 
-def test_admin_requires_access_header(client):
-    assert client.get("/admin").status_code == 401
+def test_admin_requires_session(client):
+    resp = client.get("/admin", follow_redirects=False)
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/admin/login?next=/admin"
     assert client.get("/admin/api/models").status_code == 401
     assert client.post("/admin/api/models", json={"model": "x"}).status_code == 401
     assert client.post("/admin/secure-links", json={"filename": "a", "expires_in": "1d"}).status_code == 401
+
+
+def test_cloudflare_access_header_is_not_trusted(client):
+    forged = {"Cf-Access-Authenticated-User-Email": "lukas@example.com"}
+    assert client.get("/admin", headers=forged, follow_redirects=False).status_code == 303
+    assert client.get("/admin/api/models", headers=forged).status_code == 401
 
 
 def test_admin_page_renders(client):

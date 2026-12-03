@@ -46,7 +46,7 @@ document.documentElement.classList.add('js');
         <a class="btn btn--sm" href="/resume-ats.pdf" target="_blank" rel="noopener">ATS PDF <span aria-hidden="true">↗</span><span class="sr-only"> (new tab)</span></a>
       </div>
     </div>
-    <p class="adm-who">Signed in as <b>{{ user }}</b>{% if dev_bypass %} {{ state('warn', 'Dev bypass on') }}{% endif %}
+    <p class="adm-who">Signed in as <b>{{ user }}</b>{% if dev_bypass %} {{ state('warn', 'Dev bypass on') }}{% else %} · <a href="/admin/logout">Sign out</a>{% endif %}
       <span class="adm-dim">resume.db · generated {{ ts(generated_at) }} UTC · refresh for new data</span></p>
 
     <nav class="adm-toc" aria-label="Admin sections">

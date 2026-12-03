@@ -1,9 +1,8 @@
 """GET /admin — combined feedback + analytics + chat logs view.
 
-In production, gated by Cloudflare Access. The trusted header is
-`Cf-Access-Authenticated-User-Email` (configurable). If Cloudflare Access
-isn't in front of us (dev), ADMIN_DEV_BYPASS=1 lets any request in with
-the dev user.
+Signed in through Authelia (backend/admin_auth.py): a browser without a
+session is sent to /admin/login, and only the ADMIN_OIDC_GROUP group gets in.
+In dev, ADMIN_DEV_BYPASS=1 lets any request in with the dev user.
 
 The view is a single page that pulls everything in one DB pass. It does
 *not* live-reload (no JS polling); refresh to see new data.
@@ -14,9 +13,10 @@ import json
 import logging
 from datetime import datetime, timezone, timedelta
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from .. import admin_auth
 from ..config import settings
 from ..db.models import get_db
 from ..i18n import DEFAULT_LANG, catalogs
@@ -25,19 +25,11 @@ log = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Cloudflare Access injects this header. Name is configurable so the same
-# code works in self-hosted zero-trust setups.
-ACCESS_HEADER = "cf-access-authenticated-user-email"
-
-
 def _authenticate(request: Request) -> str | None:
-    """Return the authenticated user email, or None if unauthenticated."""
+    """Return the signed-in admin, or None without a valid session."""
     if settings.admin_dev_bypass:
         return settings.admin_dev_user or "dev@local"
-    user = request.headers.get(ACCESS_HEADER)
-    if not user:
-        return None
-    return user.strip()
+    return admin_auth.session_user(request)
 
 
 def _aggregate(conn) -> dict:
@@ -227,16 +219,10 @@ def _list_secure_files() -> list[str]:
 
 
 @router.get("/admin", response_class=HTMLResponse)
-def admin(request: Request) -> HTMLResponse:
+def admin(request: Request) -> Response:
     user = _authenticate(request)
     if user is None:
-        # In production, Cloudflare Access handles the challenge; we'd never
-        # see a request without the header. If we do (e.g. Access misconfig),
-        # return 401 with a clear message.
-        raise HTTPException(
-            status_code=401,
-            detail="Admin is gated by Cloudflare Access. Visit / via the Access-protected hostname.",
-        )
+        return RedirectResponse("/admin/login?next=/admin", status_code=303, headers={"cache-control": "no-store"})
 
     with get_db() as conn:
         data = _aggregate(conn)

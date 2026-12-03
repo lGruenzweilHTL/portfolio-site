@@ -51,6 +51,7 @@ the only ingress; the tunnel's `config.yml` just repointed from
   i18n.py                  Translation catalogs for the main page (content/i18n/*.yaml)
   templates/index.html     Main portfolio page: hero, the projects, experience, about and contact
   routes/                  One file per route group
+  admin_auth.py            /admin sign-in through Authelia (OIDC code flow + PKCE, signed session cookie)
   db/models.py             SQLite schema + connection helpers
   templates/               resume.html (designed) + resume_ats.html (ATS), assets/,
                            admin.html, error.html, privacy.html
@@ -222,7 +223,8 @@ error text. Visitors never see provider text.
 | `/api/status` | GET | Coarse live values for the footer and the site section: host uptime, deployed short SHA, Cloudflare edge colo (from `CF-Ray`), `HOMELAB_NODES`, chatbot model, per-project GitHub `pushed_at` (fetched in the background, cached `GITHUB_CACHE_SECONDS`). `no-store`. |
 | `/privacy`, `/de/privacy` | GET | Privacy policy, English and Austrian German (`templates/privacy.html`). Linked from the footer on every page. |
 | `/webhook/deploy` | POST | GitHub HMAC. 10/min/IP. Pulls + restarts on pushes to `DEPLOY_BRANCH` only. |
-| `/admin` | GET | Cloudflare Access gated. Combined dashboard. |
+| `/admin` | GET | Combined dashboard. Without a session, redirects to `/admin/login` (see "Admin sign-in"). |
+| `/admin/login`, `/admin/callback`, `/admin/logout` | GET | Authelia sign-in, its return point, and sign-out. |
 | `/admin/secure-links` | POST | Create a secure download link (returns full URL) |
 | `/admin/secure-links/<id>/revoke` | POST | Revoke a link (idempotent) |
 | `/admin/regenerate-resume` | POST | Manual PDF re-render. |
@@ -282,6 +284,41 @@ Recipients open the URL; the backend:
 
 All failure modes return the same 404 — by design, so a leaked URL
 doesn't reveal whether the file exists or just the link is bad.
+
+## Admin sign-in
+
+`/admin` signs in through Authelia (`login.gruenzweil.cc`) with OpenID
+Connect; Cloudflare Access is not involved and no request header is trusted
+for identity. The site is a confidential client (authorization code flow
+with PKCE, `client_secret_basic`). After the code exchange it reads the
+user and `groups` from Authelia's userinfo endpoint and lets in members of
+`ADMIN_OIDC_GROUP` (`admins`) only. The session is an HMAC-signed,
+`HttpOnly`, `SameSite=Lax` cookie (`admin_session`, `ADMIN_SESSION_HOURS`
+long); removing someone from the group takes effect when it expires, or at
+once if you change `ADMIN_SESSION_SECRET`.
+
+Settings (`.env`): `ADMIN_OIDC_ISSUER`, `ADMIN_OIDC_CLIENT_ID`,
+`ADMIN_OIDC_CLIENT_SECRET`, `ADMIN_SESSION_SECRET`. With any of them empty,
+`/admin/login` answers 503. The Authelia client needs:
+
+```yaml
+- client_id: portfolio-admin
+  client_name: gruenzweil.cc admin
+  client_secret: '<pbkdf2 digest of the secret>'
+  public: false
+  authorization_policy: two_factor
+  require_pkce: true
+  pkce_challenge_method: S256
+  redirect_uris:
+    - https://gruenzweil.cc/admin/callback
+  scopes: [openid, profile, email, groups]
+  token_endpoint_auth_method: client_secret_basic
+  userinfo_signed_response_alg: none
+  consent_mode: implicit
+```
+
+The backend host must reach the issuer for discovery, the token exchange
+and userinfo.
 
 ## Content updates
 

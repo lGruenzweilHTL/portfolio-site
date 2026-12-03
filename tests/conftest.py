@@ -10,12 +10,14 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import chat, chat_models, net
+from backend import admin_auth, chat, chat_models, net
 from backend.config import settings
 from backend.content import load_content
 from backend.db.models import init_db
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+OIDC_ISSUER = "https://login.example.test"
+ADMIN_SESSION_SECRET = "test-session-secret"
 MODELS = ["model-a", "model-b", "model-c"]
 
 
@@ -29,6 +31,12 @@ def test_settings(monkeypatch, tmp_path):
         "openrouter_models": ",".join(MODELS),
         "turnstile_dev_bypass": True,
         "admin_dev_bypass": False,
+        "admin_oidc_issuer": OIDC_ISSUER,
+        "admin_oidc_client_id": "portfolio",
+        "admin_oidc_client_secret": "client-secret",
+        "admin_oidc_group": "admins",
+        "admin_session_secret": ADMIN_SESSION_SECRET,
+        "admin_session_hours": 12,
         "deploy_webhook_secret": "",
         "deploy_branch": "master",
         "ntfy_enabled": False,
@@ -58,6 +66,7 @@ def clean_state():
         chat._last_auth_notify = 0.0
         chat_models.invalidate()
         net._warned_untrusted = False
+        admin_auth.reset_discovery()
         for limiter in (chat_route._LIMITER, feedback._LIMITER, deploy._LIMITER):
             limiter.clear()
 
